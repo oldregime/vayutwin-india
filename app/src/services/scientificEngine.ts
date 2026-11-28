@@ -142,12 +142,14 @@ export function computeWhoInhalationDose(params: {
 }
 
 /**
- * Computes statistical hydrological surge anomaly comparing forecast peak against recent 7-day baseline.
+ * Computes statistical hydrological surge anomaly comparing forecast peak against recent 7-day baseline
+ * AND the river basin's real danger threshold (prevents false alarms on low dry-season trickles).
  */
 export function computeFloodAnomaly(
   times: string[],
   discharges: number[],
   pastDaysCount = 7,
+  nominalDangerFlowM3s = 500,
 ): FloodAnomalyResult {
   if (!times.length || !discharges.length) {
     return {
@@ -189,7 +191,6 @@ export function computeFloodAnomaly(
     }
   }
 
-  // Guard tiny std values on steady dry-season rivers
   const effectiveStd = Math.max(baselineStd, baselineMean * 0.05, 1);
   const zScore = Number(((peakForecastM3s - baselineMean) / effectiveStd).toFixed(2));
   const surgePercent =
@@ -197,12 +198,14 @@ export function computeFloodAnomaly(
       ? Number((((peakForecastM3s - baselineMean) / baselineMean) * 100).toFixed(1))
       : 0;
 
+  const flowRatio = peakForecastM3s / Math.max(1, nominalDangerFlowM3s);
+
   let alertLevel: FloodAnomalyResult["alertLevel"] = "Normal";
-  if (zScore >= 3.0 || surgePercent >= 50) {
+  if (flowRatio >= 1.0 && (zScore >= 2.0 || surgePercent >= 35)) {
     alertLevel = "Critical";
-  } else if (zScore >= 2.0 || surgePercent >= 25) {
+  } else if (flowRatio >= 0.65 && (zScore >= 1.8 || surgePercent >= 25)) {
     alertLevel = "Surge Watch";
-  } else if (zScore >= 1.0 || surgePercent >= 10) {
+  } else if (flowRatio >= 0.35 && (zScore >= 1.2 || surgePercent >= 15)) {
     alertLevel = "Elevated";
   }
 
@@ -215,6 +218,41 @@ export function computeFloodAnomaly(
     zScore,
     surgePercent,
     alertLevel,
+  };
+}
+
+export interface CleanestWindowResult {
+  startLabel: string;
+  endLabel: string;
+  avgPm25: number;
+  band: AqiSeverityBand;
+}
+
+/**
+ * Finds the cleanest consecutive 2-hour window in the next 24 hours of air quality data.
+ */
+export function findCleanestOutdoorWindow(
+  hourly: { label: string; pm2_5: number }[],
+): CleanestWindowResult | null {
+  const next24 = hourly.slice(0, 24);
+  if (next24.length < 2) return null;
+
+  let bestIdx = 0;
+  let bestAvg = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < next24.length - 1; i++) {
+    const avg = (next24[i].pm2_5 + next24[i + 1].pm2_5) / 2;
+    if (avg < bestAvg) {
+      bestAvg = avg;
+      bestIdx = i;
+    }
+  }
+
+  const roundedAvg = Number(bestAvg.toFixed(1));
+  return {
+    startLabel: next24[bestIdx].label,
+    endLabel: next24[bestIdx + 1].label,
+    avgPm25: roundedAvg,
+    band: classifyPm25Band(roundedAvg),
   };
 }
 

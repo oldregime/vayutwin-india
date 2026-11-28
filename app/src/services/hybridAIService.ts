@@ -39,6 +39,15 @@ export interface LaymanSummaryAndTips {
   latencyMs: number;
   modeUsed: string;
   diagnosticNote?: string;
+  needsConsoleActivation?: boolean;
+}
+
+export interface LaymanQaResponse {
+  question: string;
+  answer: string;
+  source: HybridExecutionSource;
+  latencyMs: number;
+  needsConsoleActivation?: boolean;
 }
 
 export interface CloudSynthesisResponse {
@@ -330,17 +339,25 @@ export async function generateLaymanSummaryAndTips(params: {
     } catch (err) {
       const latencyMs = Math.round(performance.now() - t0);
       const msg = err instanceof Error ? err.message : String(err);
-      return buildLaymanFallback({
-        cityName,
-        basinName,
-        profile,
-        dose,
-        flood,
-        hazardsCount,
-        modeUsed: mode,
-        latencyMs,
-        diagnosticNote: `Hybrid mode (${mode}) used local offline safety engine (${msg}).`,
-      });
+      const needsConsoleActivation =
+        msg.includes("genai-config-not-found") ||
+        msg.includes("genai config not found");
+      return {
+        ...buildLaymanFallback({
+          cityName,
+          basinName,
+          profile,
+          dose,
+          flood,
+          hazardsCount,
+          modeUsed: mode,
+          latencyMs,
+          diagnosticNote: needsConsoleActivation
+            ? "Cloud Gemini requires 1-click activation in Firebase Console -> AI Logic -> Get Started (Gemini Developer API)."
+            : `Hybrid mode (${mode}) used local offline safety engine (${msg}).`,
+        }),
+        needsConsoleActivation,
+      };
     }
   }
 
@@ -354,6 +371,90 @@ export async function generateLaymanSummaryAndTips(params: {
     modeUsed: mode,
     latencyMs: Math.round(performance.now() - t0),
   });
+}
+
+/**
+ * Answers an everyday citizen question in plain English via Firebase AI Logic Hybrid Inference.
+ */
+export async function askVayuTwinLaymanQuestion(params: {
+  question: string;
+  cityName: string;
+  basinName: string;
+  profile: CitizenProfile;
+  dose: WhoDoseResult;
+  flood: FloodAnomalyResult;
+  cleanestWindowLabel: string;
+  strictOnDeviceOnly: boolean;
+  simulateBlackout: boolean;
+  cloudModelName: string;
+}): Promise<LaymanQaResponse> {
+  const {
+    question,
+    cityName,
+    basinName,
+    profile,
+    dose,
+    flood,
+    cleanestWindowLabel,
+    strictOnDeviceOnly,
+    simulateBlackout,
+    cloudModelName,
+  } = params;
+
+  const mode =
+    strictOnDeviceOnly || simulateBlackout
+      ? InferenceMode.ONLY_ON_DEVICE
+      : InferenceMode.PREFER_ON_DEVICE;
+
+  const prompt = [
+    `Answer this everyday question in 2-3 friendly, jargon-free sentences:`,
+    `Question: "${question}"`,
+    `Private context (stays on-device): ${profile.patientLabel}, risk=${profile.sensitivity}, mask=${profile.mask}, time=${profile.exposureMinutes}m.`,
+    `City=${cityName}, Air=${dose.band} (${dose.who24hRatio}x WHO safe limit), Cleanest window today=${cleanestWindowLabel}.`,
+    `River=${basinName}, Flood status=${flood.alertLevel}.`,
+  ].join("\n");
+
+  const t0 = performance.now();
+  if (ai && isFirebaseConfigured) {
+    try {
+      const model = getGenerativeModel(ai, {
+        mode,
+        inCloudParams: { model: cloudModelName },
+      });
+      const result = await model.generateContent(prompt);
+      const latencyMs = Math.round(performance.now() - t0);
+      const sdkSource = result.response.inferenceSource;
+      return {
+        question,
+        answer: result.response.text(),
+        source: sdkSource === InferenceSource.ON_DEVICE ? "on_device" : "in_cloud",
+        latencyMs,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const needsConsoleActivation =
+        msg.includes("genai-config-not-found") ||
+        msg.includes("genai config not found");
+      const offlineAnswer =
+        dose.pm25UgM3 > 90
+          ? `In ${cityName}, air pollution is currently ${dose.band} (${dose.who24hRatio}× the safe limit). Keep outdoor time short, wear an N95 mask, and aim for the cleanest window (${cleanestWindowLabel}). ${basinName} flood status is ${flood.alertLevel}.`
+          : `Conditions in ${cityName} are ${dose.band} (${dose.who24hRatio}× the safe limit) and ${basinName} flood status is ${flood.alertLevel}. The cleanest outdoor window is ${cleanestWindowLabel}.`;
+      return {
+        question,
+        answer: offlineAnswer,
+        source: "deterministic_offline_fallback",
+        latencyMs: Math.round(performance.now() - t0),
+        needsConsoleActivation,
+      };
+    }
+  }
+
+  return {
+    question,
+    answer: `In ${cityName}, air is ${dose.band} and ${basinName} is ${flood.alertLevel}. Best outdoor window: ${cleanestWindowLabel}.`,
+    source: "deterministic_offline_fallback",
+    latencyMs: Math.round(performance.now() - t0),
+  };
 }
 
 /**

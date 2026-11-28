@@ -1,16 +1,22 @@
 import { useState } from "react";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Cloud,
+  Copy,
   Cpu,
   Database,
+  ExternalLink,
   Eye,
   HeartPulse,
   Loader2,
   Lock,
+  MessageCircle,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
   Waves,
@@ -18,39 +24,50 @@ import {
 } from "lucide-react";
 import {
   CRISIS_PRESETS,
+  INDIA_CITIES,
   type ActivityLevel,
   type CitizenProfile,
   type CrisisPreset,
+  type IndiaCityStation,
   type MaskType,
   type SensitivityGroup,
 } from "../data/indiaStations";
 import type {
   ChromeNanoStatus,
   CloudSynthesisResponse,
+  LaymanQaResponse,
   LaymanSummaryAndTips,
   SavedRegionalBrief,
 } from "../services/hybridAIService";
 import type {
   AnonymizedCloudPayload,
+  CleanestWindowResult,
   FloodAnomalyResult,
   WhoDoseResult,
 } from "../services/scientificEngine";
 
 interface TriageAndSciencePanelProps {
   cityName: string;
+  selectedCityId: string;
   basinName: string;
+  cityPm25Map: Record<string, number>;
+  onSelectCity: (city: IndiaCityStation) => void;
   profile: CitizenProfile;
   onChangeProfile: (next: CitizenProfile) => void;
   onApplyPreset: (preset: CrisisPreset) => void;
   dose: WhoDoseResult;
   flood: FloodAnomalyResult;
+  cleanestWindow: CleanestWindowResult | null;
   anonymizedPreview: AnonymizedCloudPayload;
   summaryAndTips: LaymanSummaryAndTips | null;
+  qaResponse: LaymanQaResponse | null;
   cloudResponse: CloudSynthesisResponse | null;
   recentBriefs: SavedRegionalBrief[];
   loadingSummary: boolean;
+  loadingQa: boolean;
   loadingCloud: boolean;
   onRefreshSummary: () => void;
+  onAskQuestion: (question: string) => void;
   onRunCloudSynthesis: () => void;
   nanoStatus: ChromeNanoStatus;
   appCheckStatus: "active" | "debug_token" | "unconfigured";
@@ -113,21 +130,35 @@ const MASK_OPTIONS: { id: MaskType; label: string }[] = [
   { id: "n95", label: "N95 (Best)" },
 ];
 
+const QUICK_QUESTIONS = [
+  "Is it safe for a morning walk right now?",
+  "Can kids play outside today?",
+  "Should I open windows at home tonight?",
+  "Is there any flood danger near me?",
+];
+
 export function TriageAndSciencePanel({
   cityName,
+  selectedCityId,
   basinName,
+  cityPm25Map,
+  onSelectCity,
   profile,
   onChangeProfile,
   onApplyPreset,
   dose,
   flood,
+  cleanestWindow,
   anonymizedPreview,
   summaryAndTips,
+  qaResponse,
   cloudResponse,
   recentBriefs,
   loadingSummary,
+  loadingQa,
   loadingCloud,
   onRefreshSummary,
+  onAskQuestion,
   onRunCloudSynthesis,
   nanoStatus,
   appCheckStatus,
@@ -137,7 +168,39 @@ export function TriageAndSciencePanel({
 }: TriageAndSciencePanelProps) {
   const [showTechDrawer, setShowTechDrawer] = useState(false);
   const [showPayloadProof, setShowPayloadProof] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [customQuestion, setCustomQuestion] = useState("");
   const theme = getHeroTheme(dose.band);
+
+  const rankedCities = INDIA_CITIES.map((c) => ({
+    city: c,
+    pm25: cityPm25Map[c.id],
+  })).sort((a, b) => (a.pm25 ?? 9999) - (b.pm25 ?? 9999));
+
+  const handleCopySummary = async () => {
+    if (!summaryAndTips) return;
+    const shareText = [
+      `VayuTwin India — ${cityName} Safety Brief`,
+      `${summaryAndTips.headline}`,
+      "",
+      summaryAndTips.plainSummary,
+      "",
+      "Top Tips:",
+      ...summaryAndTips.tips.map((t, i) => `${i + 1}. ${t}`),
+      cleanestWindow
+        ? `\nBest Outdoor Window: ${cleanestWindow.startLabel}–${cleanestWindow.endLabel} (~${cleanestWindow.avgPm25} µg/m³)`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(shareText);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -169,6 +232,24 @@ export function TriageAndSciencePanel({
                   : summaryAndTips?.plainSummary}
               </p>
             </div>
+
+            {cleanestWindow && (
+              <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2.5 flex items-center gap-2.5 text-xs">
+                <Clock className="h-4 w-4 text-emerald-400 shrink-0" />
+                <div>
+                  <span className="text-emerald-200 font-semibold">
+                    Cleanest Window Today:{" "}
+                  </span>
+                  <span className="text-white font-semibold">
+                    {cleanestWindow.startLabel} – {cleanestWindow.endLabel} IST
+                  </span>
+                  <span className="text-slate-300">
+                    {" "}
+                    ({cleanestWindow.band}, ~{cleanestWindow.avgPm25} µg/m³)
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* 3 Simple At-a-Glance Cards */}
             <div className="grid grid-cols-3 gap-2.5 pt-1">
@@ -222,19 +303,34 @@ export function TriageAndSciencePanel({
                   What You Should Do Today (Gemini Summary & Tips)
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={onRefreshSummary}
-                disabled={loadingSummary}
-                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold text-xs px-3 py-1.5 transition cursor-pointer"
-              >
-                {loadingSummary ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                <span>Update My Tips</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopySummary()}
+                  disabled={!summaryAndTips}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200 font-medium text-xs px-3 py-1.5 transition cursor-pointer"
+                >
+                  {copiedShare ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedShare ? "Copied!" : "Share Tips"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onRefreshSummary}
+                  disabled={loadingSummary}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold text-xs px-3 py-1.5 transition cursor-pointer"
+                >
+                  {loadingSummary ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>Update My Tips</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2.5">
@@ -256,7 +352,7 @@ export function TriageAndSciencePanel({
               )}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+            <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 flex-wrap gap-2">
               <span className="inline-flex items-center gap-1 text-emerald-300/90">
                 <Lock className="h-3 w-3" />
                 Your name & health notes stay strictly on your device
@@ -276,9 +372,117 @@ export function TriageAndSciencePanel({
         </div>
       </section>
 
+      {/* Ask Anything Q&A + Live 8-City Ranking */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 md:p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <MessageCircle className="h-4 w-4 text-sky-400" />
+            <h3 className="text-sm font-semibold text-white">
+              Ask About Today&apos;s Air or Flood Safety (Hybrid Gemini)
+            </h3>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_QUESTIONS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => onAskQuestion(q)}
+                disabled={loadingQa}
+                className="text-xs rounded-full border border-slate-700 bg-slate-950 hover:border-sky-400 px-3 py-1 text-slate-300 transition cursor-pointer"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!customQuestion.trim()) return;
+              onAskQuestion(customQuestion.trim());
+              setCustomQuestion("");
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              value={customQuestion}
+              onChange={(e) => setCustomQuestion(e.target.value)}
+              placeholder={`Ask anything about ${cityName} today...`}
+              className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+            <button
+              type="submit"
+              disabled={loadingQa || !customQuestion.trim()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs px-3.5 py-2 cursor-pointer"
+            >
+              {loadingQa ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+              <span>Ask</span>
+            </button>
+          </form>
+
+          {qaResponse && (
+            <div className="rounded-xl border border-sky-500/30 bg-slate-950/90 p-3 text-xs space-y-1">
+              <div className="text-sky-300 font-semibold">
+                Q: {qaResponse.question}
+              </div>
+              <p className="text-slate-200 leading-relaxed">{qaResponse.answer}</p>
+            </div>
+          )}
+        </div>
+
+        {/* Live 8-City Air Comparison */}
+        <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 md:p-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">
+              Live India City Air Ranking (Cleanest First)
+            </h3>
+            <p className="text-xs text-slate-400">
+              Tap any city to inspect its forecast & tips
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {rankedCities.map(({ city, pm25 }) => {
+              const active = city.id === selectedCityId;
+              const badgeColor =
+                pm25 === undefined
+                  ? "text-slate-400"
+                  : pm25 <= 30
+                    ? "text-emerald-300"
+                    : pm25 <= 60
+                      ? "text-amber-300"
+                      : pm25 <= 120
+                        ? "text-orange-300"
+                        : "text-rose-300";
+              return (
+                <button
+                  key={city.id}
+                  type="button"
+                  onClick={() => onSelectCity(city)}
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs transition cursor-pointer ${
+                    active
+                      ? "border-white bg-slate-800 text-white font-semibold"
+                      : "border-slate-800 bg-slate-950/80 text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  <span className="truncate">{city.name}</span>
+                  <span className={`font-mono font-semibold ${badgeColor}`}>
+                    {pm25 !== undefined ? `${Math.round(pm25)}` : "…"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
       {/* Personalize Your Situation (Zero Jargon) + Scenarios */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Lifestyle Controls */}
         <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 md:p-5 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div>
@@ -452,6 +656,22 @@ export function TriageAndSciencePanel({
 
         {showTechDrawer && (
           <div className="border-t border-slate-800 p-4 space-y-4 text-xs">
+            {summaryAndTips?.needsConsoleActivation && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-amber-200">
+                <span>
+                  Cloud Gemini needs 1-click activation in Firebase Console (AI Logic -&gt; Get Started -&gt; Gemini Developer API). Local offline science & Nano fallback work automatically meanwhile.
+                </span>
+                <a
+                  href="https://console.firebase.google.com/project/vayutwin-india-2026/ailogic"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold underline text-amber-100"
+                >
+                  Open AI Logic Console <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-[11px]">
               <div className="rounded-xl bg-slate-950 border border-slate-800 p-3">
                 <div className="text-slate-400">Browser Nano Probe</div>

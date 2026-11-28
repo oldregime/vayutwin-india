@@ -17,12 +17,14 @@ import {
   type IndiaRiverBasin,
 } from "./data/indiaStations";
 import {
+  askVayuTwinLaymanQuestion,
   checkChromeNanoAvailability,
   fetchRecentRegionalBriefs,
   generateLaymanSummaryAndTips,
   runCloudRegionalSynthesis,
   type ChromeNanoStatus,
   type CloudSynthesisResponse,
+  type LaymanQaResponse,
   type LaymanSummaryAndTips,
   type SavedRegionalBrief,
 } from "./services/hybridAIService";
@@ -38,6 +40,7 @@ import {
   buildAnonymizedCloudPayload,
   computeFloodAnomaly,
   computeWhoInhalationDose,
+  findCleanestOutdoorWindow,
 } from "./services/scientificEngine";
 import { IndiaGeospatialMap } from "./components/IndiaGeospatialMap";
 import { SplitBrainHud } from "./components/SplitBrainHud";
@@ -74,10 +77,12 @@ export default function App() {
 
   const [summaryAndTips, setSummaryAndTips] =
     useState<LaymanSummaryAndTips | null>(null);
+  const [qaResponse, setQaResponse] = useState<LaymanQaResponse | null>(null);
   const [cloudResponse, setCloudResponse] =
     useState<CloudSynthesisResponse | null>(null);
   const [recentBriefs, setRecentBriefs] = useState<SavedRegionalBrief[]>([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [loadingQa, setLoadingQa] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
 
   useEffect(() => {
@@ -162,8 +167,15 @@ export default function App() {
       computeFloodAnomaly(
         floodData?.rawTimes ?? [],
         floodData?.rawDischarges ?? [],
+        7,
+        selectedBasin.nominalFlowM3s,
       ),
-    [floodData],
+    [floodData, selectedBasin.nominalFlowM3s],
+  );
+
+  const cleanestWindow = useMemo(
+    () => findCleanestOutdoorWindow(airQuality?.hourly ?? []),
+    [airQuality],
   );
 
   const anonymizedPreview = useMemo(
@@ -225,7 +237,6 @@ export default function App() {
     routingConfig.cloudModelName,
   ]);
 
-  // Automatically generate layman Gemini summary & tips whenever city/telemetry/profile updates
   useEffect(() => {
     if (!airQuality || !floodData) return;
     const timer = window.setTimeout(() => {
@@ -233,6 +244,30 @@ export default function App() {
     }, 700);
     return () => window.clearTimeout(timer);
   }, [runSummary, airQuality, floodData]);
+
+  const handleAskQuestion = async (question: string) => {
+    setLoadingQa(true);
+    try {
+      const windowLabel = cleanestWindow
+        ? `${cleanestWindow.startLabel}-${cleanestWindow.endLabel} (${cleanestWindow.avgPm25} ug/m3)`
+        : "Midday hours";
+      const res = await askVayuTwinLaymanQuestion({
+        question,
+        cityName: selectedCity.name,
+        basinName: selectedBasin.name,
+        profile,
+        dose,
+        flood: floodAnomaly,
+        cleanestWindowLabel: windowLabel,
+        strictOnDeviceOnly,
+        simulateBlackout,
+        cloudModelName: routingConfig.cloudModelName,
+      });
+      setQaResponse(res);
+    } finally {
+      setLoadingQa(false);
+    }
+  };
 
   const handleRunCloudSynthesis = async () => {
     setLoadingCloud(true);
@@ -318,8 +353,7 @@ export default function App() {
           <div className="flex items-center gap-3 text-xs">
             <span className="inline-flex items-center gap-1.5 text-amber-300">
               <Satellite className="h-3.5 w-3.5" />
-              India Alerts:{" "}
-              <strong>{eonet?.indiaEvents.length ?? 0}</strong>
+              India Alerts: <strong>{eonet?.indiaEvents.length ?? 0}</strong>
             </span>
             <button
               type="button"
@@ -345,19 +379,26 @@ export default function App() {
 
         <TriageAndSciencePanel
           cityName={selectedCity.name}
+          selectedCityId={selectedCity.id}
           basinName={selectedBasin.name}
+          cityPm25Map={cityPm25Map}
+          onSelectCity={handleSelectCity}
           profile={profile}
           onChangeProfile={setProfile}
           onApplyPreset={handleApplyPreset}
           dose={dose}
           flood={floodAnomaly}
+          cleanestWindow={cleanestWindow}
           anonymizedPreview={anonymizedPreview}
           summaryAndTips={summaryAndTips}
+          qaResponse={qaResponse}
           cloudResponse={cloudResponse}
           recentBriefs={recentBriefs}
           loadingSummary={loadingSummary}
+          loadingQa={loadingQa}
           loadingCloud={loadingCloud}
           onRefreshSummary={() => void runSummary()}
+          onAskQuestion={(q) => void handleAskQuestion(q)}
           onRunCloudSynthesis={handleRunCloudSynthesis}
           nanoStatus={nanoStatus}
           appCheckStatus={appCheckStatus}
