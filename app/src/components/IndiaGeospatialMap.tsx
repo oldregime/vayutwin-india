@@ -30,6 +30,12 @@ function getPm25Color(pm25: number | undefined): string {
   return "#c026d3";
 }
 
+const DEFAULT_BASE_TILE_URL =
+  import.meta.env.VITE_BASEMAP_TILE_URL ||
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}";
+const DEFAULT_REF_TILE_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}";
+
 export function IndiaGeospatialMap({
   selectedCityId,
   selectedBasinId,
@@ -70,9 +76,16 @@ export function IndiaGeospatialMap({
           className="h-full w-full"
         >
           <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'
-            url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+            attribution="Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ"
+            url={DEFAULT_BASE_TILE_URL}
+            maxZoom={16}
           />
+          {!import.meta.env.VITE_BASEMAP_TILE_URL && (
+            <TileLayer
+              url={DEFAULT_REF_TILE_URL}
+              maxZoom={16}
+            />
+          )}
 
           {INDIA_CITIES.map((city) => {
             const pm25 = cityPm25Map[city.id];
