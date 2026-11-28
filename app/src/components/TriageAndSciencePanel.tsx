@@ -1,13 +1,17 @@
 import { useState } from "react";
 import {
-  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Cpu,
   Database,
   Eye,
-  Flame,
+  HeartPulse,
   Loader2,
-  ShieldAlert,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
   Waves,
   Wind,
@@ -21,8 +25,9 @@ import {
   type SensitivityGroup,
 } from "../data/indiaStations";
 import type {
+  ChromeNanoStatus,
   CloudSynthesisResponse,
-  EdgeTriageResponse,
+  LaymanSummaryAndTips,
   SavedRegionalBrief,
 } from "../services/hybridAIService";
 import type {
@@ -40,14 +45,73 @@ interface TriageAndSciencePanelProps {
   dose: WhoDoseResult;
   flood: FloodAnomalyResult;
   anonymizedPreview: AnonymizedCloudPayload;
-  edgeResponse: EdgeTriageResponse | null;
+  summaryAndTips: LaymanSummaryAndTips | null;
   cloudResponse: CloudSynthesisResponse | null;
   recentBriefs: SavedRegionalBrief[];
-  loadingEdge: boolean;
+  loadingSummary: boolean;
   loadingCloud: boolean;
-  onRunEdgeTriage: () => void;
+  onRefreshSummary: () => void;
   onRunCloudSynthesis: () => void;
+  nanoStatus: ChromeNanoStatus;
+  appCheckStatus: "active" | "debug_token" | "unconfigured";
+  isFirebaseConfigured: boolean;
+  remoteConfigSource: "remote_config" | "local_defaults";
+  cloudModelName: string;
 }
+
+function getHeroTheme(band: WhoDoseResult["band"]) {
+  switch (band) {
+    case "Good":
+      return {
+        border: "border-emerald-500/40",
+        bg: "from-emerald-950/70 via-slate-900 to-slate-900",
+        badge: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+        verdict: "Air Is Clean & Safe",
+      };
+    case "Moderate":
+      return {
+        border: "border-amber-500/40",
+        bg: "from-amber-950/50 via-slate-900 to-slate-900",
+        badge: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+        verdict: "Moderate Air Quality",
+      };
+    case "Poor":
+    case "Very Poor":
+      return {
+        border: "border-orange-500/50",
+        bg: "from-orange-950/60 via-slate-900 to-slate-900",
+        badge: "bg-orange-500/20 text-orange-300 border-orange-500/40",
+        verdict: "Unhealthy Air — Take Precautions",
+      };
+    default:
+      return {
+        border: "border-rose-500/50",
+        bg: "from-rose-950/60 via-slate-900 to-slate-900",
+        badge: "bg-rose-500/20 text-rose-200 border-rose-500/40",
+        verdict: "Severe Pollution — Protect Yourself",
+      };
+  }
+}
+
+const SENSITIVITY_OPTIONS: { id: SensitivityGroup; label: string }[] = [
+  { id: "general", label: "Everyone" },
+  { id: "asthma_copd", label: "Asthma / Breathing" },
+  { id: "elderly_cardiac", label: "Seniors / Heart" },
+  { id: "child_outdoor", label: "Kids Outside" },
+];
+
+const ACTIVITY_OPTIONS: { id: ActivityLevel; label: string }[] = [
+  { id: "resting", label: "Indoors / Resting" },
+  { id: "walking", label: "Walking / Errands" },
+  { id: "cycling_labor", label: "Cycling / Hard Work" },
+];
+
+const MASK_OPTIONS: { id: MaskType; label: string }[] = [
+  { id: "none", label: "No Mask" },
+  { id: "cloth", label: "Cloth" },
+  { id: "surgical", label: "Surgical" },
+  { id: "n95", label: "N95 (Best)" },
+];
 
 export function TriageAndSciencePanel({
   cityName,
@@ -58,211 +122,249 @@ export function TriageAndSciencePanel({
   dose,
   flood,
   anonymizedPreview,
-  edgeResponse,
+  summaryAndTips,
   cloudResponse,
   recentBriefs,
-  loadingEdge,
+  loadingSummary,
   loadingCloud,
-  onRunEdgeTriage,
+  onRefreshSummary,
   onRunCloudSynthesis,
+  nanoStatus,
+  appCheckStatus,
+  isFirebaseConfigured,
+  remoteConfigSource,
+  cloudModelName,
 }: TriageAndSciencePanelProps) {
+  const [showTechDrawer, setShowTechDrawer] = useState(false);
   const [showPayloadProof, setShowPayloadProof] = useState(false);
+  const theme = getHeroTheme(dose.band);
 
   return (
-    <div className="space-y-4">
-      {/* One-Click Crisis Presets */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-amber-400" />
-            <h2 className="text-sm font-semibold text-white">
-              One-Click India Crisis Scenarios
-            </h2>
-          </div>
-          <span className="text-xs text-slate-400">
-            Zero-login live demo presets — auto-loads telemetry & hybrid routing
-          </span>
-        </div>
+    <div className="space-y-5">
+      {/* HERO: Layman Verdict + Auto-Generated Gemini Summary & User Tips */}
+      <section
+        className={`rounded-3xl border ${theme.border} bg-gradient-to-br ${theme.bg} p-5 md:p-6 shadow-2xl`}
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: At-a-glance verdict */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`text-xs font-semibold px-3 py-1 rounded-full border ${theme.badge}`}
+              >
+                {theme.verdict}
+              </span>
+              <span className="text-xs text-slate-400">
+                Live data for <strong className="text-white">{cityName}</strong>
+              </span>
+            </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {CRISIS_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => onApplyPreset(preset)}
-              className="text-left rounded-xl border border-slate-800 bg-slate-950/70 hover:border-cyan-500/60 hover:bg-slate-900 p-3 transition cursor-pointer"
-            >
-              <div className="text-xs font-semibold text-cyan-300 mb-1">
-                {preset.title}
+            <div>
+              <h2 className="text-2xl md:text-3xl font-bold text-white leading-tight">
+                {summaryAndTips?.headline ?? `Checking conditions in ${cityName}...`}
+              </h2>
+              <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                {loadingSummary
+                  ? "Gemini is summarizing air quality, flood alerts, and practical safety advice for you..."
+                  : summaryAndTips?.plainSummary}
+              </p>
+            </div>
+
+            {/* 3 Simple At-a-Glance Cards */}
+            <div className="grid grid-cols-3 gap-2.5 pt-1">
+              <div className="rounded-2xl bg-slate-950/70 border border-slate-800/90 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <Wind className="h-3.5 w-3.5 text-rose-400" />
+                  <span>Air Level</span>
+                </div>
+                <div className="text-lg font-bold text-white mt-1">
+                  {dose.band}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {dose.who24hRatio}× safe limit
+                </div>
               </div>
-              <div className="text-[11px] text-slate-400 leading-relaxed">
-                {preset.subtitle}
+
+              <div className="rounded-2xl bg-slate-950/70 border border-slate-800/90 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <HeartPulse className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Mask Help</span>
+                </div>
+                <div className="text-lg font-bold text-emerald-300 mt-1">
+                  {profile.mask === "n95" ? "95% Blocked" : "Use N95"}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Saves {dose.doseReductionWithN95Ug} µg
+                </div>
               </div>
-            </button>
-          ))}
-        </div>
-      </div>
 
-      {/* Deterministic Scientific Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Live PM2.5 ({cityName})</span>
-            <Wind className="h-4 w-4 text-rose-400" />
+              <div className="rounded-2xl bg-slate-950/70 border border-slate-800/90 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <Waves className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>Flood Risk</span>
+                </div>
+                <div className="text-lg font-bold text-cyan-300 mt-1">
+                  {flood.alertLevel}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">
+                  {basinName}
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="text-2xl font-bold font-mono text-white">
-            {dose.pm25UgM3} <span className="text-xs font-normal text-slate-400">µg/m³</span>
-          </div>
-          <div className="text-[11px] text-rose-300 mt-1">
-            {dose.band} · {dose.who24hRatio}× WHO 24h limit
+
+          {/* Right: Gemini Practical Tips for You */}
+          <div className="lg:col-span-7 rounded-2xl bg-slate-950/75 border border-slate-800 p-4 md:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-amber-400" />
+                <h3 className="text-sm font-semibold text-white">
+                  What You Should Do Today (Gemini Summary & Tips)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={onRefreshSummary}
+                disabled={loadingSummary}
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold text-xs px-3 py-1.5 transition cursor-pointer"
+              >
+                {loadingSummary ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>Update My Tips</span>
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {loadingSummary ? (
+                <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                  <span>Preparing personalized tips with Hybrid Gemini AI...</span>
+                </div>
+              ) : (
+                (summaryAndTips?.tips ?? []).map((tip, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-start gap-2.5 rounded-xl bg-slate-900/90 border border-slate-800/80 px-3.5 py-2.5 text-xs md:text-sm text-slate-200 leading-relaxed"
+                  >
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>{tip}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+              <span className="inline-flex items-center gap-1 text-emerald-300/90">
+                <Lock className="h-3 w-3" />
+                Your name & health notes stay strictly on your device
+              </span>
+              {summaryAndTips && (
+                <span>
+                  {summaryAndTips.source === "on_device"
+                    ? "On-Device Gemini Nano"
+                    : summaryAndTips.source === "in_cloud"
+                      ? "Cloud Gemini (Anonymized)"
+                      : "Offline Safety Engine"}{" "}
+                  · {summaryAndTips.latencyMs}ms
+                </span>
+              )}
+            </div>
           </div>
         </div>
+      </section>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Inhaled Dose ({profile.exposureMinutes}m)</span>
-            <Flame className="h-4 w-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-white">
-            {dose.inhaledMassUg} <span className="text-xs font-normal text-slate-400">µg</span>
-          </div>
-          <div className="text-[11px] text-emerald-300 mt-1">
-            N95 saves {dose.doseReductionWithN95Ug} µg · ~{dose.dailyCigaretteEquivalent} cig/d eq
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>{basinName} Peak</span>
-            <Waves className="h-4 w-4 text-cyan-400" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-white">
-            {flood.peakForecastM3s}{" "}
-            <span className="text-xs font-normal text-slate-400">m³/s</span>
-          </div>
-          <div className="text-[11px] text-cyan-300 mt-1">
-            {flood.alertLevel} · Z={flood.zScore} ({flood.surgePercent >= 0 ? "+" : ""}
-            {flood.surgePercent}%)
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Privacy Boundary</span>
-            <ShieldAlert className="h-4 w-4 text-emerald-400" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-emerald-300">
-            0 KB PII
-          </div>
-          <div className="text-[11px] text-slate-300 mt-1">
-            {anonymizedPreview.redactedFieldsCount} local PII fields stripped before cloud
-          </div>
-        </div>
-      </div>
-
-      {/* Private Local Profile Controls + Split-Brain AI Outputs */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left: Citizen Exposure & PII Form (stays 100% local) */}
-        <div className="lg:col-span-4 rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-emerald-300">
-              Private Citizen Context (On-Device Only)
-            </h3>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-              NEVER SENT TO CLOUD
+      {/* Personalize Your Situation (Zero Jargon) + Scenarios */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Lifestyle Controls */}
+        <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 md:p-5 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Tailor Advice to Your Plans
+              </h3>
+              <p className="text-xs text-slate-400">
+                Pick who is going out, what they are doing, and for how long
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+              <ShieldCheck className="h-3 w-3" /> Never uploaded
             </span>
           </div>
 
-          <div className="space-y-2.5 text-xs">
-            <label className="block">
-              <span className="text-slate-400">Patient / Citizen Identifier (PII)</span>
-              <input
-                type="text"
-                value={profile.patientLabel}
-                onChange={(e) =>
-                  onChangeProfile({ ...profile, patientLabel: e.target.value })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-slate-400">Local Contact / Shelter Note (PII)</span>
-              <input
-                type="text"
-                value={profile.emergencyContactNote}
-                onChange={(e) =>
-                  onChangeProfile({
-                    ...profile,
-                    emergencyContactNote: e.target.value,
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="text-slate-400">Sensitivity</span>
-                <select
-                  value={profile.sensitivity}
-                  onChange={(e) =>
-                    onChangeProfile({
-                      ...profile,
-                      sensitivity: e.target.value as SensitivityGroup,
-                    })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
-                >
-                  <option value="general">General Adult</option>
-                  <option value="asthma_copd">Asthma / COPD</option>
-                  <option value="elderly_cardiac">Elderly / Cardiac</option>
-                  <option value="child_outdoor">Child Outdoor</option>
-                </select>
-              </label>
-
-              <label className="block">
-                <span className="text-slate-400">Activity</span>
-                <select
-                  value={profile.activity}
-                  onChange={(e) =>
-                    onChangeProfile({
-                      ...profile,
-                      activity: e.target.value as ActivityLevel,
-                    })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
-                >
-                  <option value="resting">Resting (0.48 m³/h)</option>
-                  <option value="walking">Walking (1.2 m³/h)</option>
-                  <option value="cycling_labor">Cycling/Labor (2.4 m³/h)</option>
-                </select>
-              </label>
+          <div className="space-y-3 text-xs">
+            <div>
+              <div className="text-slate-400 mb-1.5 font-medium">Who is this for?</div>
+              <div className="flex flex-wrap gap-1.5">
+                {SENSITIVITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeProfile({ ...profile, sensitivity: opt.id })
+                    }
+                    className={`px-3 py-1.5 rounded-full border transition cursor-pointer ${
+                      profile.sensitivity === opt.id
+                        ? "bg-emerald-500 text-slate-950 border-emerald-400 font-semibold"
+                        : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="text-slate-400">Mask Filtration</span>
-                <select
-                  value={profile.mask}
-                  onChange={(e) =>
-                    onChangeProfile({
-                      ...profile,
-                      mask: e.target.value as MaskType,
-                    })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
-                >
-                  <option value="none">No Mask (0%)</option>
-                  <option value="cloth">Cloth (25%)</option>
-                  <option value="surgical">Surgical (45%)</option>
-                  <option value="n95">N95 / FFP2 (95%)</option>
-                </select>
-              </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div className="text-slate-400 mb-1.5 font-medium">Activity</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ACTIVITY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeProfile({ ...profile, activity: opt.id })
+                      }
+                      className={`px-2.5 py-1.5 rounded-full border transition cursor-pointer ${
+                        profile.activity === opt.id
+                          ? "bg-sky-500 text-slate-950 border-sky-400 font-semibold"
+                          : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
+              <div>
+                <div className="text-slate-400 mb-1.5 font-medium">Mask Worn</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {MASK_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeProfile({ ...profile, mask: opt.id })}
+                      className={`px-2.5 py-1.5 rounded-full border transition cursor-pointer ${
+                        profile.mask === opt.id
+                          ? "bg-amber-400 text-slate-950 border-amber-300 font-semibold"
+                          : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <label className="block">
-                <span className="text-slate-400">
-                  Exposure: {profile.exposureMinutes} min
+                <span className="text-slate-400 font-medium">
+                  Time Outside: <strong className="text-white">{profile.exposureMinutes} mins</strong>
                 </span>
                 <input
                   type="range"
@@ -276,140 +378,155 @@ export function TriageAndSciencePanel({
                       exposureMinutes: Number(e.target.value),
                     })
                   }
-                  className="mt-2.5 w-full accent-emerald-400"
+                  className="mt-2 w-full accent-emerald-400"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-slate-400 font-medium">
+                  Private Personal Note (Stays Local)
+                </span>
+                <input
+                  type="text"
+                  value={profile.patientLabel}
+                  onChange={(e) =>
+                    onChangeProfile({ ...profile, patientLabel: e.target.value })
+                  }
+                  placeholder="e.g. Mom, asthma inhaler"
+                  className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
                 />
               </label>
             </div>
           </div>
-
-          <div className="pt-2 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={onRunEdgeTriage}
-              disabled={loadingEdge}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold text-xs py-2.5 px-3 transition cursor-pointer"
-            >
-              {loadingEdge ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Cpu className="h-4 w-4" />
-              )}
-              <span>Run Personal Edge Triage (Gemini Nano / Hybrid)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onRunCloudSynthesis}
-              disabled={loadingCloud}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold text-xs py-2.5 px-3 transition cursor-pointer"
-            >
-              {loadingCloud ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Cloud className="h-4 w-4" />
-              )}
-              <span>Run Anonymized Cloud Synthesis (App Check)</span>
-            </button>
-          </div>
         </div>
 
-        {/* Right: Split-Brain AI Outputs & Privacy Proof */}
-        <div className="lg:col-span-8 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Edge Output Card */}
-            <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-4 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                    <Cpu className="h-4 w-4" />
-                    <span>Edge Personal Triage</span>
-                  </div>
-                  {edgeResponse && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-200">
-                      {edgeResponse.source} · {edgeResponse.latencyMs}ms
-                    </span>
-                  )}
-                </div>
-
-                <div className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed min-h-[140px]">
-                  {edgeResponse
-                    ? edgeResponse.text
-                    : "Click 'Run Personal Edge Triage' or select any crisis preset above."}
-                </div>
-              </div>
-
-              {edgeResponse?.diagnosticNote && (
-                <div className="mt-3 pt-2 border-t border-slate-800 flex items-start gap-1.5 text-[11px] text-amber-300">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                  <span>{edgeResponse.diagnosticNote}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Cloud Output Card */}
-            <div className="rounded-2xl border border-sky-500/30 bg-slate-900/80 p-4 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-300">
-                    <Cloud className="h-4 w-4" />
-                    <span>Cloud Regional Synthesis</span>
-                  </div>
-                  {cloudResponse && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-200">
-                      {cloudResponse.source} · {cloudResponse.latencyMs}ms
-                    </span>
-                  )}
-                </div>
-
-                <div className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed min-h-[140px]">
-                  {cloudResponse
-                    ? cloudResponse.text
-                    : "Click 'Run Anonymized Cloud Synthesis' to generate regional advisories protected by App Check."}
-                </div>
-              </div>
-
-              <div className="mt-3 pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                <button
-                  type="button"
-                  onClick={() => setShowPayloadProof((v) => !v)}
-                  className="inline-flex items-center gap-1 text-sky-300 hover:underline cursor-pointer"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>
-                    {showPayloadProof ? "Hide" : "Inspect"} Zero-PII Cloud Payload
-                  </span>
-                </button>
-                {cloudResponse?.savedToFirestore && (
-                  <span className="inline-flex items-center gap-1 text-emerald-300">
-                    <Database className="h-3 w-3" /> Saved to Firestore
-                  </span>
-                )}
-              </div>
-            </div>
+        {/* One-Click Relatable Scenarios */}
+        <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 md:p-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">
+              Try Real-Life Scenarios (1 Click)
+            </h3>
+            <p className="text-xs text-slate-400">
+              See how VayuTwin adapts to smog, floods, or zero cell signal
+            </p>
           </div>
+          <div className="space-y-2">
+            {CRISIS_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onApplyPreset(preset)}
+                className="w-full text-left rounded-xl border border-slate-800 bg-slate-950/80 hover:border-emerald-500/50 hover:bg-slate-900 p-3 transition cursor-pointer"
+              >
+                <div className="text-xs font-semibold text-emerald-300">
+                  {preset.title}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  {preset.subtitle}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
-          {showPayloadProof && (
-            <div className="rounded-xl border border-slate-700 bg-slate-950 p-3">
-              <div className="text-[11px] font-mono text-emerald-300 mb-1">
-                Exact JSON Payload Permitted to Leave Device (piiIncluded: false):
+      {/* Collapsible Judge & Technical Proof Drawer */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowTechDrawer((v) => !v)}
+          className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-900/80 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+            <Cpu className="h-4 w-4 text-cyan-400" />
+            <span>
+              Under the Hood: Hybrid AI Telemetry, App Check & Zero-PII Proof (For Judges & Devs)
+            </span>
+          </div>
+          {showTechDrawer ? (
+            <ChevronUp className="h-4 w-4 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-slate-400" />
+          )}
+        </button>
+
+        {showTechDrawer && (
+          <div className="border-t border-slate-800 p-4 space-y-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-[11px]">
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-3">
+                <div className="text-slate-400">Browser Nano Probe</div>
+                <div className="text-emerald-300 mt-1">{nanoStatus.statusLabel}</div>
               </div>
-              <pre className="text-[11px] font-mono text-slate-300 overflow-x-auto">
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-3">
+                <div className="text-slate-400">App Check & Remote Config</div>
+                <div className="text-sky-300 mt-1">
+                  {isFirebaseConfigured ? appCheckStatus : "unconfigured"} ·{" "}
+                  {remoteConfigSource} ({cloudModelName})
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-3">
+                <div className="text-slate-400">Deterministic Physics Metrics</div>
+                <div className="text-amber-300 mt-1">
+                  PM2.5={dose.pm25UgM3} µg/m³ · Dose={dose.inhaledMassUg} µg · Flood Z={flood.zScore}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={onRunCloudSynthesis}
+                disabled={loadingCloud}
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold px-3.5 py-2 transition cursor-pointer"
+              >
+                {loadingCloud ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Cloud className="h-4 w-4" />
+                )}
+                <span>Generate Anonymized Cloud Bulletin (Firestore Sync)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPayloadProof((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sky-300 hover:border-slate-500 cursor-pointer"
+              >
+                <Eye className="h-4 w-4" />
+                <span>{showPayloadProof ? "Hide" : "Inspect"} Zero-PII Cloud JSON</span>
+              </button>
+            </div>
+
+            {cloudResponse && (
+              <div className="rounded-xl border border-sky-500/30 bg-slate-950 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-sky-300 font-semibold">
+                  <span>
+                    Cloud Gemini Bulletin ({cloudResponse.source} · {cloudResponse.latencyMs}ms)
+                  </span>
+                  {cloudResponse.savedToFirestore && (
+                    <span className="inline-flex items-center gap-1 text-emerald-300">
+                      <Database className="h-3 w-3" /> Saved to Firestore
+                    </span>
+                  )}
+                </div>
+                <div className="text-slate-200 whitespace-pre-wrap leading-relaxed">
+                  {cloudResponse.text}
+                </div>
+              </div>
+            )}
+
+            {showPayloadProof && (
+              <pre className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto">
                 {JSON.stringify(anonymizedPreview, null, 2)}
               </pre>
-            </div>
-          )}
+            )}
 
-          {recentBriefs.length > 0 && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3">
-              <div className="text-xs font-semibold text-slate-300 mb-2 flex items-center gap-1.5">
-                <Database className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Recent Anonymized Briefs Synced in Cloud Firestore</span>
-              </div>
+            {recentBriefs.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {recentBriefs.map((brief) => (
                   <div
                     key={brief.id}
-                    className="rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-[11px]"
+                    className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-[11px]"
                   >
                     <div className="flex justify-between font-semibold text-cyan-300">
                       <span>
@@ -421,10 +538,10 @@ export function TriageAndSciencePanel({
                   </div>
                 ))}
               </div>
-            </div>
-          )}
-        </div>
-      </div>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

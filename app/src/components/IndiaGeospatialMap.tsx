@@ -30,6 +30,15 @@ function getPm25Color(pm25: number | undefined): string {
   return "#c026d3";
 }
 
+function getLaymanAirLabel(pm25: number | undefined): string {
+  if (pm25 === undefined) return "Checking...";
+  if (pm25 <= 30) return "Clean & Safe";
+  if (pm25 <= 60) return "Moderate";
+  if (pm25 <= 90) return "Unhealthy for Sensitive";
+  if (pm25 <= 120) return "Very Unhealthy";
+  return "Severe Smog";
+}
+
 const DEFAULT_BASE_TILE_URL =
   import.meta.env.VITE_BASEMAP_TILE_URL ||
   "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}";
@@ -49,21 +58,27 @@ export function IndiaGeospatialMap({
       <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between flex-wrap gap-2">
         <div>
           <h2 className="text-sm font-semibold text-white">
-            Live India Geospatial Telemetry Map
+            India Live Air & River Safety Map
           </h2>
           <p className="text-xs text-slate-400">
-            Click any city (PM2.5 plume), river basin (GloFAS), or NASA EONET hazard pin
+            Tap any colored circle to check air quality or river flood status in that city
           </p>
         </div>
-        <div className="flex items-center gap-3 text-[11px] text-slate-300">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-fuchsia-500" /> Severe PM2.5
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Safe Air
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-cyan-400" /> River Basin
+            <span className="h-2.5 w-2.5 rounded-full bg-orange-500" /> Unhealthy
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> NASA EONET
+            <span className="h-2.5 w-2.5 rounded-full bg-fuchsia-500" /> Severe Smog
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-full bg-cyan-400" /> River Monitor
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Storm / Fire Alert
           </span>
         </div>
       </div>
@@ -81,10 +96,7 @@ export function IndiaGeospatialMap({
             maxZoom={16}
           />
           {!import.meta.env.VITE_BASEMAP_TILE_URL && (
-            <TileLayer
-              url={DEFAULT_REF_TILE_URL}
-              maxZoom={16}
-            />
+            <TileLayer url={DEFAULT_REF_TILE_URL} maxZoom={16} />
           )}
 
           {INDIA_CITIES.map((city) => {
@@ -100,7 +112,7 @@ export function IndiaGeospatialMap({
                   color: isSelected ? "#ffffff" : color,
                   weight: isSelected ? 2.5 : 1.5,
                   fillColor: color,
-                  fillOpacity: 0.72,
+                  fillOpacity: 0.78,
                 }}
                 eventHandlers={{
                   click: () => onSelectCity(city),
@@ -111,11 +123,11 @@ export function IndiaGeospatialMap({
                     <div className="font-bold text-white">
                       {city.name}, {city.state}
                     </div>
-                    <div>
-                      Live PM2.5:{" "}
-                      <span className="font-mono font-semibold">
-                        {pm25 !== undefined ? `${pm25.toFixed(1)} µg/m³` : "Loading..."}
-                      </span>
+                    <div className="text-slate-200">
+                      Status: <strong>{getLaymanAirLabel(pm25)}</strong>
+                    </div>
+                    <div className="text-slate-400">
+                      PM2.5: {pm25 !== undefined ? `${pm25.toFixed(1)} µg/m³` : "Loading..."}
                     </div>
                   </div>
                 </Popup>
@@ -134,7 +146,7 @@ export function IndiaGeospatialMap({
                   color: isSelected ? "#ffffff" : "#22d3ee",
                   weight: isSelected ? 2.5 : 1.5,
                   fillColor: "#06b6d4",
-                  fillOpacity: 0.55,
+                  fillOpacity: 0.6,
                 }}
                 eventHandlers={{
                   click: () => onSelectBasin(basin),
@@ -142,10 +154,10 @@ export function IndiaGeospatialMap({
               >
                 <Popup>
                   <div className="text-xs space-y-1">
-                    <div className="font-bold text-cyan-300">{basin.name}</div>
-                    <div>
-                      {basin.river} @ {basin.city}
+                    <div className="font-bold text-cyan-300">
+                      {basin.river} River @ {basin.city}
                     </div>
+                    <div>Click to view 14-day flood outlook</div>
                   </div>
                 </Popup>
               </CircleMarker>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw, Satellite } from "lucide-react";
+import { MapPin, RefreshCw, Satellite } from "lucide-react";
 import {
   appCheckStatus,
   DEFAULT_ROUTING_CONFIG,
@@ -19,11 +19,11 @@ import {
 import {
   checkChromeNanoAvailability,
   fetchRecentRegionalBriefs,
+  generateLaymanSummaryAndTips,
   runCloudRegionalSynthesis,
-  runEdgePersonalTriage,
   type ChromeNanoStatus,
   type CloudSynthesisResponse,
-  type EdgeTriageResponse,
+  type LaymanSummaryAndTips,
   type SavedRegionalBrief,
 } from "./services/hybridAIService";
 import {
@@ -66,19 +66,18 @@ export default function App() {
 
   const [nanoStatus, setNanoStatus] = useState<ChromeNanoStatus>({
     supported: false,
-    statusLabel: "Probing Chrome Prompt API...",
+    statusLabel: "Checking browser AI...",
   });
   const [routingConfig, setRoutingConfig] = useState<RemoteRoutingConfig>(
     DEFAULT_ROUTING_CONFIG,
   );
 
-  const [edgeResponse, setEdgeResponse] = useState<EdgeTriageResponse | null>(
-    null,
-  );
+  const [summaryAndTips, setSummaryAndTips] =
+    useState<LaymanSummaryAndTips | null>(null);
   const [cloudResponse, setCloudResponse] =
     useState<CloudSynthesisResponse | null>(null);
   const [recentBriefs, setRecentBriefs] = useState<SavedRegionalBrief[]>([]);
-  const [loadingEdge, setLoadingEdge] = useState(false);
+  const [loadingSummary, setLoadingSummary] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
 
   useEffect(() => {
@@ -114,7 +113,6 @@ export default function App() {
           [city.id]: aq.current.pm2_5,
         }));
 
-        // Warm map bubbles across all 8 Indian cities asynchronously
         if (!offline) {
           Promise.allSettled(
             INDIA_CITIES.filter((c) => c.id !== city.id).map((c) =>
@@ -193,23 +191,48 @@ export default function App() {
     ],
   );
 
-  const handleRunEdgeTriage = async () => {
-    setLoadingEdge(true);
+  const runSummary = useCallback(async () => {
+    if (!airQuality || !floodData) return;
+    setLoadingSummary(true);
     try {
-      const res = await runEdgePersonalTriage({
+      const res = await generateLaymanSummaryAndTips({
         cityName: selectedCity.name,
+        basinName: selectedBasin.name,
         profile,
         dose,
         flood: floodAnomaly,
+        hazardsCount: eonet?.indiaEvents.length ?? 0,
+        hazardTitles: eonet?.indiaEvents.map((e) => e.title) ?? [],
         strictOnDeviceOnly,
         simulateBlackout,
         cloudModelName: routingConfig.cloudModelName,
       });
-      setEdgeResponse(res);
+      setSummaryAndTips(res);
     } finally {
-      setLoadingEdge(false);
+      setLoadingSummary(false);
     }
-  };
+  }, [
+    airQuality,
+    floodData,
+    selectedCity.name,
+    selectedBasin.name,
+    profile,
+    dose,
+    floodAnomaly,
+    eonet,
+    strictOnDeviceOnly,
+    simulateBlackout,
+    routingConfig.cloudModelName,
+  ]);
+
+  // Automatically generate layman Gemini summary & tips whenever city/telemetry/profile updates
+  useEffect(() => {
+    if (!airQuality || !floodData) return;
+    const timer = window.setTimeout(() => {
+      void runSummary();
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [runSummary, airQuality, floodData]);
 
   const handleRunCloudSynthesis = async () => {
     setLoadingCloud(true);
@@ -251,99 +274,72 @@ export default function App() {
     setStrictOnDeviceOnly(preset.strictOnDeviceOnly);
   };
 
+  const handleSelectCity = (city: IndiaCityStation) => {
+    setSelectedCity(city);
+    const matchingBasin = INDIA_RIVER_BASINS.find((b) => b.id === city.basinId);
+    if (matchingBasin) setSelectedBasin(matchingBasin);
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
       <SplitBrainHud
         nanoStatus={nanoStatus}
-        appCheckStatus={appCheckStatus}
-        isFirebaseConfigured={isFirebaseConfigured}
-        remoteConfigSource={routingConfig.source}
-        cloudModelName={routingConfig.cloudModelName}
         simulateBlackout={simulateBlackout}
         onToggleBlackout={() => setSimulateBlackout((v) => !v)}
         strictOnDeviceOnly={strictOnDeviceOnly}
         onToggleStrictLocal={() => setStrictOnDeviceOnly((v) => !v)}
-        lastEdgeSource={edgeResponse?.source ?? null}
-        lastEdgeLatencyMs={edgeResponse?.latencyMs ?? null}
-        lastCloudLatencyMs={cloudResponse?.latencyMs ?? null}
+        lastEdgeSource={summaryAndTips?.source ?? null}
+        lastEdgeLatencyMs={summaryAndTips?.latencyMs ?? null}
       />
 
       <main className="max-w-7xl w-full mx-auto px-4 py-5 space-y-5 flex-1">
-        {/* Station Selector + NASA EONET Banner */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <label className="flex items-center gap-2">
-              <span className="text-slate-400">City AQ Station:</span>
-              <select
-                value={selectedCity.id}
-                onChange={(e) => {
-                  const found = INDIA_CITIES.find(
-                    (c) => c.id === e.target.value,
-                  );
-                  if (found) setSelectedCity(found);
-                }}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-medium"
+        {/* Quick City Chips + Live Refresh */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-xs text-slate-400 mr-1">
+              <MapPin className="h-3.5 w-3.5 text-emerald-400" /> City:
+            </span>
+            {INDIA_CITIES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => handleSelectCity(c)}
+                className={`px-3 py-1 rounded-full text-xs font-medium border transition cursor-pointer ${
+                  selectedCity.id === c.id
+                    ? "bg-white text-slate-950 border-white font-semibold"
+                    : "bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600"
+                }`}
               >
-                {INDIA_CITIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.state})
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex items-center gap-2">
-              <span className="text-slate-400">River Basin:</span>
-              <select
-                value={selectedBasin.id}
-                onChange={(e) => {
-                  const found = INDIA_RIVER_BASINS.find(
-                    (b) => b.id === e.target.value,
-                  );
-                  if (found) setSelectedBasin(found);
-                }}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-medium"
-              >
-                {INDIA_RIVER_BASINS.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.river} @ {b.city}
-                  </option>
-                ))}
-              </select>
-            </label>
+                {c.name}
+              </button>
+            ))}
           </div>
 
           <div className="flex items-center gap-3 text-xs">
             <span className="inline-flex items-center gap-1.5 text-amber-300">
               <Satellite className="h-3.5 w-3.5" />
-              NASA EONET India Hazards:{" "}
-              <strong className="font-mono">
-                {eonet?.indiaEvents.length ?? 0}
-              </strong>
-              <span className="text-slate-500">
-                ({eonet?.totalGlobalOpen ?? 0} global tracked)
-              </span>
+              India Alerts:{" "}
+              <strong>{eonet?.indiaEvents.length ?? 0}</strong>
             </span>
-
             <button
               type="button"
               onClick={() =>
                 refreshTelemetry(selectedCity, selectedBasin, simulateBlackout)
               }
               disabled={loadingTelemetry}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-200 hover:border-slate-500 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-slate-200 hover:border-slate-500 cursor-pointer"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loadingTelemetry ? "animate-spin" : ""}`}
               />
-              <span>Refresh Live Feeds</span>
+              <span>Refresh</span>
             </button>
           </div>
         </div>
 
         {telemetryError && (
           <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
-            Telemetry Notice: {telemetryError}
+            Notice: {telemetryError}
           </div>
         )}
 
@@ -356,13 +352,18 @@ export default function App() {
           dose={dose}
           flood={floodAnomaly}
           anonymizedPreview={anonymizedPreview}
-          edgeResponse={edgeResponse}
+          summaryAndTips={summaryAndTips}
           cloudResponse={cloudResponse}
           recentBriefs={recentBriefs}
-          loadingEdge={loadingEdge}
+          loadingSummary={loadingSummary}
           loadingCloud={loadingCloud}
-          onRunEdgeTriage={handleRunEdgeTriage}
+          onRefreshSummary={() => void runSummary()}
           onRunCloudSynthesis={handleRunCloudSynthesis}
+          nanoStatus={nanoStatus}
+          appCheckStatus={appCheckStatus}
+          isFirebaseConfigured={isFirebaseConfigured}
+          remoteConfigSource={routingConfig.source}
+          cloudModelName={routingConfig.cloudModelName}
         />
 
         <IndiaGeospatialMap
@@ -370,7 +371,7 @@ export default function App() {
           selectedBasinId={selectedBasin.id}
           cityPm25Map={cityPm25Map}
           eonetEvents={eonet?.indiaEvents ?? []}
-          onSelectCity={(c) => setSelectedCity(c)}
+          onSelectCity={handleSelectCity}
           onSelectBasin={(b) => setSelectedBasin(b)}
         />
 
@@ -383,7 +384,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-900 py-3 px-4 text-center text-[11px] text-slate-500">
-        VayuTwin India · Apache-2.0 Open Source · Live Public Telemetry: Open-Meteo AQ, GloFAS Flood & NASA EONET · Hybrid Edge-Cloud via Firebase AI Logic
+        VayuTwin India · Apache-2.0 Open Source · Live Public Telemetry: Open-Meteo & NASA EONET · Hybrid Edge-Cloud via Firebase AI Logic
       </footer>
     </div>
   );

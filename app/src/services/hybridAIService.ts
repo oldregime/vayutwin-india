@@ -12,15 +12,10 @@ import {
   query,
   serverTimestamp,
 } from "firebase/firestore";
-import {
-  ai,
-  db,
-  isFirebaseConfigured,
-} from "../config/firebase";
+import { ai, db, isFirebaseConfigured } from "../config/firebase";
 import type { CitizenProfile } from "../data/indiaStations";
 import {
   buildAnonymizedCloudPayload,
-  generateDeterministicOfflineProtocol,
   type AnonymizedCloudPayload,
   type FloodAnomalyResult,
   type WhoDoseResult,
@@ -36,8 +31,10 @@ export interface ChromeNanoStatus {
   statusLabel: string;
 }
 
-export interface EdgeTriageResponse {
-  text: string;
+export interface LaymanSummaryAndTips {
+  headline: string;
+  plainSummary: string;
+  tips: string[];
   source: HybridExecutionSource;
   latencyMs: number;
   modeUsed: string;
@@ -62,12 +59,9 @@ export interface SavedRegionalBrief {
   createdAtLabel: string;
 }
 
-/**
- * Probes Chrome's built-in Prompt API (Gemini Nano 4) readiness without throwing.
- */
 export async function checkChromeNanoAvailability(): Promise<ChromeNanoStatus> {
   if (typeof window === "undefined") {
-    return { supported: false, statusLabel: "SSR / Non-browser" };
+    return { supported: false, statusLabel: "Non-browser environment" };
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -77,15 +71,20 @@ export async function checkChromeNanoAvailability(): Promise<ChromeNanoStatus> {
       const ready = avail === "available" || avail === "readily";
       return {
         supported: ready,
-        statusLabel: `Chrome LanguageModel: ${String(avail)}`,
+        statusLabel: ready
+          ? "On-Device Gemini Nano Ready"
+          : `Chrome Nano (${String(avail)})`,
       };
     }
     if (win.ai?.languageModel?.capabilities) {
       const caps = await win.ai.languageModel.capabilities();
-      const ready = caps?.available === "readily" || caps?.available === "available";
+      const ready =
+        caps?.available === "readily" || caps?.available === "available";
       return {
         supported: ready,
-        statusLabel: `Chrome window.ai: ${String(caps?.available ?? "unknown")}`,
+        statusLabel: ready
+          ? "On-Device Gemini Nano Ready"
+          : `Chrome Nano (${String(caps?.available ?? "unavailable")})`,
       };
     }
   } catch {
@@ -93,28 +92,183 @@ export async function checkChromeNanoAvailability(): Promise<ChromeNanoStatus> {
   }
   return {
     supported: false,
-    statusLabel: "On-device Nano unavailable in this browser (Cloud fallback active)",
+    statusLabel: "Cloud Gemini Active (Browser Nano Not Installed)",
+  };
+}
+
+function buildLaymanFallback(params: {
+  cityName: string;
+  basinName: string;
+  profile: CitizenProfile;
+  dose: WhoDoseResult;
+  flood: FloodAnomalyResult;
+  hazardsCount: number;
+  modeUsed: string;
+  latencyMs: number;
+  diagnosticNote?: string;
+}): LaymanSummaryAndTips {
+  const { cityName, basinName, profile, dose, flood, hazardsCount } = params;
+
+  const airDesc =
+    dose.pm25UgM3 <= 30
+      ? `The air in ${cityName} is clean and safe today (${dose.pm25UgM3} µg/m³).`
+      : dose.pm25UgM3 <= 60
+        ? `Air quality in ${cityName} is moderate (${dose.pm25UgM3} µg/m³), slightly above ideal health levels.`
+        : dose.pm25UgM3 <= 120
+          ? `Air quality in ${cityName} is unhealthy (${dose.pm25UgM3} µg/m³, ${dose.who24hRatio}× the WHO safe limit). Sensitive groups will feel irritation outdoors.`
+          : `Air quality in ${cityName} is severe (${dose.pm25UgM3} µg/m³, ${dose.who24hRatio}× the WHO safe limit). Breathing outside without protection delivers a heavy particle load.`;
+
+  const riverDesc =
+    flood.alertLevel === "Normal"
+      ? `Nearby ${basinName} water levels are steady (${flood.currentDischargeM3s} m³/s) with no flood surge expected.`
+      : `${basinName} shows a ${flood.alertLevel.toLowerCase()} (+${flood.surgePercent}% forecast peak on ${flood.peakForecastDate}).`;
+
+  const hazardDesc =
+    hazardsCount > 0
+      ? ` NASA satellites are currently tracking ${hazardsCount} active regional hazard(s) in India.`
+      : "";
+
+  const headline =
+    dose.pm25UgM3 > 120
+      ? `Stay Protected in ${cityName}: Heavy Air Pollution Today`
+      : flood.alertLevel === "Critical" || flood.alertLevel === "Surge Watch"
+        ? `Flood Watch Near ${basinName}: Plan Safe Routes`
+        : dose.pm25UgM3 > 60
+          ? `Moderate-to-Unhealthy Air in ${cityName}: Limit Heavy Outdoor Effort`
+          : `Conditions Look Good in ${cityName}`;
+
+  const tips: string[] = [];
+
+  if (dose.recommendedMask === "n95" && profile.mask !== "n95") {
+    tips.push(
+      `Wear an N95 mask for your ${profile.exposureMinutes}-minute trip — it cuts inhaled smoke particles by 95% (saving ${dose.doseReductionWithN95Ug} µg).`,
+    );
+  } else if (profile.mask === "n95") {
+    tips.push(
+      `Great choice wearing an N95 mask — your inhaled particle load drops from ${dose.unmaskedMassUg} µg down to just ${dose.inhaledMassUg} µg.`,
+    );
+  } else {
+    tips.push(
+      `Outdoor air is breathable for short trips; keep a light mask handy only near heavy traffic.`,
+    );
+  }
+
+  if (profile.sensitivity !== "general" && dose.pm25UgM3 > 60) {
+    tips.push(
+      `Because this profile is sensitive (${profile.sensitivity.replace("_", " ")}), move exercise indoors and keep any prescribed inhaler or medication close by.`,
+    );
+  } else if (dose.pm25UgM3 > 90) {
+    tips.push(
+      `Avoid brisk outdoor workouts during peak traffic; morning/evening calm winds trap smog near street level.`,
+    );
+  } else {
+    tips.push(
+      `Normal outdoor errands are fine, and ventilating rooms during midday breeze helps keep indoor air fresh.`,
+    );
+  }
+
+  if (dose.pm25UgM3 > 90) {
+    tips.push(
+      `Keep windows closed at home during hazy hours and run a fan/air purifier or damp-mop floors to reduce settled dust.`,
+    );
+  } else {
+    tips.push(
+      `Stay hydrated and check hourly updates if wind speeds drop later tonight.`,
+    );
+  }
+
+  if (flood.alertLevel === "Normal") {
+    tips.push(
+      `River & flood check: ${basinName} flow is stable. No flood-related travel disruptions are indicated right now.`,
+    );
+  } else {
+    tips.push(
+      `Flood preparedness: ${basinName} is at ${flood.alertLevel}. Keep phones charged, store clean drinking water, and avoid low-lying riverbanks.`,
+    );
+  }
+
+  return {
+    headline,
+    plainSummary: `${airDesc} ${riverDesc}${hazardDesc}`,
+    tips,
+    source: "deterministic_offline_fallback",
+    latencyMs: params.latencyMs,
+    modeUsed: params.modeUsed,
+    diagnosticNote: params.diagnosticNote,
+  };
+}
+
+function parseGeminiStructuredSummary(
+  rawText: string,
+  fallbackHeadline: string,
+): { headline: string; plainSummary: string; tips: string[] } {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+
+  try {
+    const parsed = JSON.parse(cleaned) as {
+      headline?: string;
+      summary?: string;
+      tips?: string[];
+    };
+    if (
+      typeof parsed.summary === "string" &&
+      Array.isArray(parsed.tips) &&
+      parsed.tips.length > 0
+    ) {
+      return {
+        headline: parsed.headline || fallbackHeadline,
+        plainSummary: parsed.summary,
+        tips: parsed.tips.map((t) => String(t).trim()).filter(Boolean).slice(0, 5),
+      };
+    }
+  } catch {
+    // Fall back to line-based parsing if Gemini returned plain prose/bullets
+  }
+
+  const lines = rawText
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const bulletLines = lines
+    .filter((l) => /^([-*•]|\d+[.)])\s+/.test(l))
+    .map((l) => l.replace(/^([-*•]|\d+[.)])\s+/, "").replace(/\*\*/g, ""));
+  const proseLines = lines.filter((l) => !/^([-*•]|\d+[.)])\s+/.test(l));
+
+  return {
+    headline: fallbackHeadline,
+    plainSummary: proseLines.slice(0, 2).join(" ") || rawText.slice(0, 260),
+    tips: bulletLines.length ? bulletLines.slice(0, 4) : lines.slice(0, 4),
   };
 }
 
 /**
- * Runs sensitive citizen health/evacuation triage using Firebase AI Logic Hybrid Inference.
- * Keeps raw PII (`patientLabel`, `emergencyContactNote`) ONLY in the local edge prompt.
+ * Generates a plain-English summary of everything (air, river flood, hazards) + 4 practical tips
+ * using Firebase AI Logic Hybrid Inference (on-device Nano first, cloud Gemini fallback).
  */
-export async function runEdgePersonalTriage(params: {
+export async function generateLaymanSummaryAndTips(params: {
   cityName: string;
+  basinName: string;
   profile: CitizenProfile;
   dose: WhoDoseResult;
   flood: FloodAnomalyResult;
+  hazardsCount: number;
+  hazardTitles: string[];
   strictOnDeviceOnly: boolean;
   simulateBlackout: boolean;
   cloudModelName: string;
-}): Promise<EdgeTriageResponse> {
+}): Promise<LaymanSummaryAndTips> {
   const {
     cityName,
+    basinName,
     profile,
     dose,
     flood,
+    hazardsCount,
+    hazardTitles,
     strictOnDeviceOnly,
     simulateBlackout,
     cloudModelName,
@@ -125,13 +279,15 @@ export async function runEdgePersonalTriage(params: {
       ? InferenceMode.ONLY_ON_DEVICE
       : InferenceMode.PREFER_ON_DEVICE;
 
-  const localPrompt = [
-    `You are an emergency environmental health triage assistant running locally on-device in India.`,
-    `Citizen Profile (PRIVATE - DO NOT EXPOSE): ${profile.patientLabel}; Contact/Location note: ${profile.emergencyContactNote}.`,
-    `Risk Group: ${profile.sensitivity}, Activity: ${profile.activity}, Mask: ${profile.mask}, Exposure: ${profile.exposureMinutes} min.`,
-    `Live Telemetry (${cityName}): PM2.5=${dose.pm25UgM3} ug/m3 (${dose.band}, ${dose.who24hRatio}x WHO 24h limit), Deterministic Inhaled Dose=${dose.inhaledMassUg} ug, N95 saves ${dose.doseReductionWithN95Ug} ug.`,
-    `River Basin Status: ${flood.alertLevel} (Current ${flood.currentDischargeM3s} m3/s, Peak forecast ${flood.peakForecastM3s} m3/s on ${flood.peakForecastDate}).`,
-    `Provide a concise, actionable 4-bullet protection & triage plan tailored to this person's respiratory/evacuation context.`,
+  const prompt = [
+    `You are a friendly, clear public-health & weather advisor in India speaking to a regular person with zero science background.`,
+    `Never use jargon like "Z-score", "ug/m3", "GloFAS", or "PII". Translate numbers into simple everyday meaning.`,
+    `Context (PRIVATE - stays on-device): Person=${profile.patientLabel}; Risk=${profile.sensitivity}; Activity=${profile.activity}; Mask=${profile.mask}; TimeOutside=${profile.exposureMinutes} mins.`,
+    `City=${cityName}, Air=${dose.band} (PM2.5 is ${dose.who24hRatio}x safe limit, mask=${profile.mask}, N95 saves ${dose.doseReductionWithN95Ug} micrograms).`,
+    `River=${basinName}, Flood status=${flood.alertLevel} (${flood.surgePercent}% vs recent normal).`,
+    `Active India satellite alerts=${hazardsCount} (${hazardTitles.slice(0, 2).join(", ") || "none"}).`,
+    `Return ONLY valid JSON with exact keys:`,
+    `{"headline":"short 6-9 word takeaway","summary":"2 clear plain-English sentences explaining air, flood, and overall safety right now","tips":["practical tip 1","practical tip 2","practical tip 3","practical tip 4"]}`,
   ].join("\n");
 
   const t0 = performance.now();
@@ -142,52 +298,62 @@ export async function runEdgePersonalTriage(params: {
         mode,
         inCloudParams: { model: cloudModelName },
       });
-
-      const result = await model.generateContent(localPrompt);
+      const result = await model.generateContent(prompt);
       const latencyMs = Math.round(performance.now() - t0);
       const sdkSource = result.response.inferenceSource;
-      const normalizedSource: HybridExecutionSource =
+      const source: HybridExecutionSource =
         sdkSource === InferenceSource.ON_DEVICE ? "on_device" : "in_cloud";
 
+      const fallbackBase = buildLaymanFallback({
+        cityName,
+        basinName,
+        profile,
+        dose,
+        flood,
+        hazardsCount,
+        modeUsed: mode,
+        latencyMs,
+      });
+      const parsed = parseGeminiStructuredSummary(
+        result.response.text(),
+        fallbackBase.headline,
+      );
+
       return {
-        text: result.response.text(),
-        source: normalizedSource,
+        headline: parsed.headline,
+        plainSummary: parsed.plainSummary,
+        tips: parsed.tips,
+        source,
         latencyMs,
         modeUsed: mode,
       };
     } catch (err) {
       const latencyMs = Math.round(performance.now() - t0);
       const msg = err instanceof Error ? err.message : String(err);
-      return {
-        text: generateDeterministicOfflineProtocol({
-          cityName,
-          dose,
-          flood,
-          sensitivity: profile.sensitivity,
-        }),
-        source: "deterministic_offline_fallback",
-        latencyMs,
+      return buildLaymanFallback({
+        cityName,
+        basinName,
+        profile,
+        dose,
+        flood,
+        hazardsCount,
         modeUsed: mode,
-        diagnosticNote: `SDK ${mode} fallback triggered (${msg}). Deterministic WHO/hydrological protocol executed with 0 KB cloud egress.`,
-      };
+        latencyMs,
+        diagnosticNote: `Hybrid mode (${mode}) used local offline safety engine (${msg}).`,
+      });
     }
   }
 
-  // Fallback when Firebase config keys have not been populated in .env yet
-  const latencyMs = Math.round(performance.now() - t0);
-  return {
-    text: generateDeterministicOfflineProtocol({
-      cityName,
-      dose,
-      flood,
-      sensitivity: profile.sensitivity,
-    }),
-    source: "deterministic_offline_fallback",
-    latencyMs,
+  return buildLaymanFallback({
+    cityName,
+    basinName,
+    profile,
+    dose,
+    flood,
+    hazardsCount,
     modeUsed: mode,
-    diagnosticNote:
-      "Firebase config pending (.env). Deterministic WHO/hydrological protocol active locally.",
-  };
+    latencyMs: Math.round(performance.now() - t0),
+  });
 }
 
 /**
@@ -224,7 +390,7 @@ export async function runCloudRegionalSynthesis(params: {
 
   if (params.simulateBlackout) {
     return {
-      text: "Network Blackout Simulation Active — Cloud Gemini synthesis paused. All personal triage remains operational on-device with zero network dependency.",
+      text: "Offline Blackout is active — Cloud updates are paused while your personal safety tips continue working offline on your device.",
       source: "deterministic_offline_fallback",
       latencyMs: 0,
       anonymizedPayload,
@@ -233,58 +399,68 @@ export async function runCloudRegionalSynthesis(params: {
   }
 
   const cloudPrompt = [
-    `You are an atmospheric & hydrological scientist analyzing live Indian public telemetry.`,
-    `Strictly anonymized JSON telemetry: ${JSON.stringify(anonymizedPayload)}.`,
-    `Active NASA EONET India hazards: ${params.hazardTitles.length ? params.hazardTitles.join("; ") : "None inside India bounding box right now"}.`,
-    `Write a crisp 3-bullet public-health & civil-response brief covering: (1) particulate dispersion / exposure urgency, (2) river basin surge outlook, (3) municipal mitigation advice.`,
+    `Write a short, plain-English community bulletin for ${params.cityName} (${params.state}) using ONLY this anonymized summary: ${JSON.stringify(anonymizedPayload)}.`,
+    `Active India satellite hazards: ${params.hazardTitles.length ? params.hazardTitles.join("; ") : "None"}.`,
+    `Keep it to 3 simple bullet points anyone can understand: (1) Air safety today, (2) Flood/water outlook, (3) Community action tip.`,
   ].join("\n");
 
   const t0 = performance.now();
 
   if (ai && isFirebaseConfigured) {
-    const model = getGenerativeModel(ai, {
-      mode: InferenceMode.PREFER_IN_CLOUD,
-      inCloudParams: { model: params.cloudModelName },
-    });
+    try {
+      const model = getGenerativeModel(ai, {
+        mode: InferenceMode.PREFER_IN_CLOUD,
+        inCloudParams: { model: params.cloudModelName },
+      });
 
-    const result = await model.generateContent(cloudPrompt);
-    const latencyMs = Math.round(performance.now() - t0);
-    const text = result.response.text();
-    const sdkSource = result.response.inferenceSource;
-    const normalizedSource: HybridExecutionSource =
-      sdkSource === InferenceSource.ON_DEVICE ? "on_device" : "in_cloud";
+      const result = await model.generateContent(cloudPrompt);
+      const latencyMs = Math.round(performance.now() - t0);
+      const text = result.response.text();
+      const sdkSource = result.response.inferenceSource;
+      const normalizedSource: HybridExecutionSource =
+        sdkSource === InferenceSource.ON_DEVICE ? "on_device" : "in_cloud";
 
-    let savedToFirestore = false;
-    if (db) {
-      try {
-        await addDoc(collection(db, "regional_briefs"), {
-          city: anonymizedPayload.city,
-          state: anonymizedPayload.state,
-          aqiBand: anonymizedPayload.aqiBand,
-          pm25UgM3: anonymizedPayload.pm25UgM3,
-          floodZScore: anonymizedPayload.floodZScore,
-          summary: text,
-          source: normalizedSource,
-          piiIncluded: false,
-          createdAt: serverTimestamp(),
-        });
-        savedToFirestore = true;
-      } catch (err) {
-        console.warn("[VayuTwin] Firestore write skipped:", err);
+      let savedToFirestore = false;
+      if (db) {
+        try {
+          await addDoc(collection(db, "regional_briefs"), {
+            city: anonymizedPayload.city,
+            state: anonymizedPayload.state,
+            aqiBand: anonymizedPayload.aqiBand,
+            pm25UgM3: anonymizedPayload.pm25UgM3,
+            floodZScore: anonymizedPayload.floodZScore,
+            summary: text,
+            source: normalizedSource,
+            piiIncluded: false,
+            createdAt: serverTimestamp(),
+          });
+          savedToFirestore = true;
+        } catch (err) {
+          console.warn("[VayuTwin] Firestore write skipped:", err);
+        }
       }
-    }
 
-    return {
-      text,
-      source: normalizedSource,
-      latencyMs,
-      anonymizedPayload,
-      savedToFirestore,
-    };
+      return {
+        text,
+        source: normalizedSource,
+        latencyMs,
+        anonymizedPayload,
+        savedToFirestore,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        text: `Cloud Gemini check needed (${msg}). Make sure Gemini Developer API is enabled in Firebase Console -> AI Logic.`,
+        source: "deterministic_offline_fallback",
+        latencyMs: Math.round(performance.now() - t0),
+        anonymizedPayload,
+        savedToFirestore: false,
+      };
+    }
   }
 
   return {
-    text: `Configure Firebase Web App keys in .env to stream live Cloud Gemini synthesis (${params.cloudModelName}) and persist anonymized briefs to Firestore.`,
+    text: "Firebase configuration missing. Add keys in .env.local to sync Cloud Gemini bulletins.",
     source: "deterministic_offline_fallback",
     latencyMs: Math.round(performance.now() - t0),
     anonymizedPayload,

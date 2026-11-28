@@ -32,20 +32,19 @@ export function TelemetryCharts({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-      {/* 24h Atmospheric PM2.5 Plume Forecast */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div>
             <h3 className="text-sm font-semibold text-white">
-              {cityName} — 24h Atmospheric Plume Forecast
+              Next 24 Hours: Air Quality in {cityName}
             </h3>
             <p className="text-xs text-slate-400">
-              Open-Meteo Hourly PM2.5 vs. WHO 24h Safe Guideline ({WHO_24H_PM25_GUIDELINE_UG_M3} µg/m³)
+              Lower is cleaner — dashed green line shows the WHO Safe Air Target
             </p>
           </div>
           {airQuality?.fromCache && (
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-              CACHED SNAPSHOT
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              Saved Offline Data
             </span>
           )}
         </div>
@@ -66,12 +65,12 @@ export function TelemetryCharts({
                 tick={{ fontSize: 10 }}
                 interval={3}
               />
-              <YAxis stroke="#64748b" tick={{ fontSize: 10 }} unit=" µg" />
+              <YAxis stroke="#64748b" tick={{ fontSize: 10 }} />
               <Tooltip
                 contentStyle={{
                   backgroundColor: "#0f172a",
                   borderColor: "#334155",
-                  borderRadius: "8px",
+                  borderRadius: "10px",
                   fontSize: "12px",
                 }}
               />
@@ -80,7 +79,7 @@ export function TelemetryCharts({
                 stroke="#10b981"
                 strokeDasharray="4 4"
                 label={{
-                  value: "WHO 15 µg/m³",
+                  value: "Safe Target",
                   fill: "#10b981",
                   fontSize: 10,
                   position: "insideTopRight",
@@ -89,7 +88,7 @@ export function TelemetryCharts({
               <Area
                 type="monotone"
                 dataKey="pm2_5"
-                name="PM2.5 (µg/m³)"
+                name="Fine Smoke (PM2.5)"
                 stroke="#fb7185"
                 strokeWidth={2}
                 fillOpacity={1}
@@ -100,20 +99,19 @@ export function TelemetryCharts({
         </div>
       </div>
 
-      {/* GloFAS River Basin Hydrograph */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div>
             <h3 className="text-sm font-semibold text-white">
-              {basinName} — GloFAS Hydrograph
+              River Flood Outlook: {basinName}
             </h3>
             <p className="text-xs text-slate-400">
-              7-Day Observed Baseline + 14-Day River Discharge Forecast (m³/s)
+              Past 7 days + next 14 days of river water flow (spikes show flood risk)
             </p>
           </div>
           {floodData?.fromCache && (
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-              CACHED SNAPSHOT
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              Saved Offline Data
             </span>
           )}
         </div>
@@ -135,19 +133,19 @@ export function TelemetryCharts({
                 tickFormatter={(d: string) => d.slice(5)}
                 interval={3}
               />
-              <YAxis stroke="#64748b" tick={{ fontSize: 10 }} unit=" m³/s" />
+              <YAxis stroke="#64748b" tick={{ fontSize: 10 }} />
               <Tooltip
                 contentStyle={{
                   backgroundColor: "#0f172a",
                   borderColor: "#334155",
-                  borderRadius: "8px",
+                  borderRadius: "10px",
                   fontSize: "12px",
                 }}
               />
               <Area
                 type="monotone"
                 dataKey="dischargeMax"
-                name="Max Discharge (m³/s)"
+                name="River Flow (m³/s)"
                 stroke="#22d3ee"
                 strokeWidth={2}
                 fillOpacity={1}
