@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Strictly anonymized regional environmental briefs (no PII allowed)
+    match /regional_briefs/{briefId} {
+      allow read: if true;
+      allow create: if request.resource.data.piiIncluded == false
+                    && request.resource.data.city is string
+                    && request.resource.data.summary is string;
+      allow update, delete: if false;
+    }
+  }
+}
